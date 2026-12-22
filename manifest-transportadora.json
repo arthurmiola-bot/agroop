@@ -1,0 +1,37 @@
+{
+  "id": "./transportadora-acf.html",
+  "name": "Diamantes LHM",
+  "short_name": "Diamantes LHM",
+  "lang": "pt-BR",
+  "start_url": "./transportadora-acf.html",
+  "scope": "./transportadora-acf.html",
+  "display": "standalone",
+  "background_color": "#2a7a2a",
+  "theme_color": "#2a7a2a",
+  "icons": [
+    {
+      "src": "icone-lhm-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icone-lhm-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icone-lhm-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icone-lhm-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

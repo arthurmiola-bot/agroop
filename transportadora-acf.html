@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>Diamantes LHM — ACF</title>
   <meta name="theme-color" content="#2a7a2a"/>
+  <link rel="manifest" href="manifest-transportadora.json"/>
+  <link rel="apple-touch-icon" href="icone-lhm-192.png"/>
   <meta name="apple-mobile-web-app-title" content="Diamantes LHM"/>
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
@@ -42,6 +44,7 @@
     var existing = firebase.apps.filter(function(a){return a.name==="transportadora";});
     var fbApp = existing.length ? existing[0] : firebase.initializeApp(firebaseConfig, "transportadora");
     var db = fbApp.firestore();
+    db.enablePersistence({synchronizeTabs:true}).catch(function(e){ console.warn("persistencia:", e.code); });
 
     // ---- Dados DESTE app (transportadora) ----
     var ROOT = db.collection("transportadora").doc("dados");
@@ -326,9 +329,21 @@ function Modal(props){
     </div>
   );
 }
+// Grava e avisa o usuário. Sem resposta em 5s = sinal ruim: fecha a janela e avisa para não repetir.
+function gravar(promessa, msgOk, fechar, toast){
+  var fechou=false;
+  function fecharUmaVez(){ if(!fechou){ fechou=true; fechar(); } }
+  var espera=setTimeout(function(){
+    fecharUmaVez();
+    toast("📶 Sinal fraco: o lançamento está no celular e ainda não foi enviado. NÃO lance de novo. Abra o app quando tiver internet.");
+  },5000);
+  promessa.then(function(){ clearTimeout(espera); fecharUmaVez(); toast("✅ "+msgOk); })
+    .catch(function(){ clearTimeout(espera); fecharUmaVez(); toast("Erro: o lançamento NÃO foi salvo. Tente de novo.",true); });
+}
+
 function Toast(props){
   if(!props.msg) return null;
-  return <div className="noprint" style={{position:"fixed",bottom:20,left:"50%",transform:"translateX(-50%)",background:props.err?RED:GN2,color:"#fff",padding:"12px 22px",borderRadius:10,fontSize:15,fontWeight:600,zIndex:99,boxShadow:"0 4px 20px #0003"}}>{props.msg}</div>;
+  return <div className="noprint" style={{position:"fixed",bottom:20,left:"50%",transform:"translateX(-50%)",width:"90%",maxWidth:420,textAlign:"center",background:props.err?RED:GN2,color:"#fff",padding:"12px 22px",borderRadius:10,fontSize:15,fontWeight:600,zIndex:99,boxShadow:"0 4px 20px #0003"}}>{props.msg}</div>;
 }
 
 // ── APP ──────────────────────────────────────────────────────────────────────
@@ -395,7 +410,7 @@ function App(){
     return function(){ if(unsubscribe) unsubscribe(); };
   },[conf.ncApiKey, conf.ncAppId]);
 
-  function showToast(msg,err){ setToast({msg:msg,err:err}); setTimeout(function(){setToast(null);},2600); }
+  function showToast(msg,err){ setToast({msg:msg,err:err}); clearTimeout(window.toastTimer); window.toastTimer=setTimeout(function(){setToast(null);},msg.length>60?8000:3500); }
 
   var fazendaKey = conf.fazendaKey || "ACF";
   var custoFallback = Number(conf.custoFallback)||6.15;
@@ -1045,20 +1060,25 @@ function Analise(props){
 function Receitas(props){
   var f0=useState(null); var form=f0[0], setForm=f0[1];
   var dm0=useState("receita"); var distMethod=dm0[0], setDistMethod=dm0[1];
-  function nova(){ setForm({ date:todayISO(), tomador:"", produto:"", origem:"", destino:"", precoTon:"", ton:"" }); }
+  function nova(){ setForm({ novoId:Date.now(), date:todayISO(), tomador:"", produto:"", origem:"", destino:"", precoTon:"", ton:"" }); }
   function set(k,v){ setForm(function(p){ var o=Object.assign({},p); o[k]=v; return o; }); }
 
   function salvar(){
     var precoTon=Number(String(form.precoTon).replace(",","."))||0;
     var ton=Number(String(form.ton).replace(",","."))||0;
     var item = {
-      id: form.id || Date.now(),
+      id: form.id || form.novoId,
       date: form.date, tomador:(form.tomador||"").trim(), produto:(form.produto||"").trim(),
       origem:(form.origem||"").trim(), destino:(form.destino||"").trim(),
       precoTon:precoTon, ton:ton, valor:precoTon*ton, createdAt: form.createdAt||new Date().toISOString()
     };
-    window.TX.addReceita(item).then(function(){ setForm(null); props.toast("Frete salvo"); })
-      .catch(function(){ props.toast("Erro ao salvar",true); });
+    if(form.salvando) return;
+    if(!form.id){
+      var igual=(props.data.rec||[]).some(function(r){ return r.date===item.date && r.tomador===item.tomador && r.ton===item.ton; });
+      if(!confirm((igual?"ATENÇÃO: já existe um frete igual lançado!\n\n":"")+"Confirmar frete?\n"+ddmmyyyy(item.date)+" · "+item.tomador+" · "+num(item.ton)+" ton")) return;
+    }
+    set("salvando",true);
+    gravar(window.TX.addReceita(item), "Frete lançado com sucesso!", function(){ setForm(null); }, props.toast);
   }
   function excluir(r){
     if(!confirm("Excluir este frete?")) return;
@@ -1280,7 +1300,7 @@ function Receitas(props){
       })()}
 
       {form &&
-        <Modal title={form.id?"Editar frete":"Novo frete"} onClose={function(){setForm(null);}}>
+        <Modal title={form.id?"Editar frete":"Novo frete"} onClose={function(){if(!form.salvando) setForm(null);}}>
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
               <Fld label="Data" type="date" value={form.date} onChange={function(v){set("date",v);}}/>
@@ -1299,8 +1319,8 @@ function Receitas(props){
               Valor do frete: <b style={{color:GN}}>{brl((Number(String(form.precoTon).replace(",","."))||0)*(Number(String(form.ton).replace(",","."))||0))}</b>
             </div>
             <div style={{display:"flex",gap:10,marginTop:4}}>
-              <Btn full color={INP} onClick={function(){setForm(null);}}>Cancelar</Btn>
-              <Btn full onClick={salvar} disabled={!form.date||!form.tomador}>Salvar</Btn>
+              <Btn full color={INP} disabled={form.salvando} onClick={function(){setForm(null);}}>Cancelar</Btn>
+              <Btn full onClick={salvar} disabled={form.salvando||!form.date||!form.tomador}>{form.salvando?"Salvando…":"Salvar"}</Btn>
             </div>
           </div>
         </Modal>}
@@ -1314,12 +1334,12 @@ function Despesas(props){
   var v0=useState("mes"); var view=v0[0], setView=v0[1]; // mes | todas
   var ncOk = props.ncStatus==="ok";
   var ncConf = props.ncStatus!=="idle";
-  function nova(){ setForm({ tipo:"unica", date:todayISO(), categoria:"", descricao:"", valor:"", inicio:thisMonth(), fim:"", parcInicio:thisMonth(), parcN:"", parcTotal:"" }); }
+  function nova(){ setForm({ novoId:Date.now(), tipo:"unica", date:todayISO(), categoria:"", descricao:"", valor:"", inicio:thisMonth(), fim:"", parcInicio:thisMonth(), parcN:"", parcTotal:"" }); }
   function set(k,v){ setForm(function(p){ var o=Object.assign({},p); o[k]=v; return o; }); }
 
   function salvar(){
     var tipo=form.tipo;
-    var item = { id: form.id||Date.now(), tipo:tipo, categoria:(form.categoria||"").trim(), descricao:(form.descricao||"").trim(), createdAt: form.createdAt||new Date().toISOString() };
+    var item = { id: form.id||form.novoId, tipo:tipo, categoria:(form.categoria||"").trim(), descricao:(form.descricao||"").trim(), createdAt: form.createdAt||new Date().toISOString() };
     if(tipo==="unica"){
       item.date=form.date; item.valor=Number(String(form.valor).replace(",","."))||0;
     } else if(tipo==="recorrente"){
@@ -1329,8 +1349,13 @@ function Despesas(props){
       var n=Number(form.parcN)||1;
       item.parcInicio=form.parcInicio; item.parcN=n; item.parcTotal=total; item.valor= n>0? total/n : total;
     }
-    window.TX.addDespesa(item).then(function(){ setForm(null); props.toast("Despesa salva"); })
-      .catch(function(){ props.toast("Erro ao salvar",true); });
+    if(form.salvando) return;
+    if(!form.id){
+      var igual=(props.data.desp||[]).some(function(d){ return d.tipo===item.tipo && d.categoria===item.categoria && d.valor===item.valor && d.date===item.date && d.inicio===item.inicio && d.parcInicio===item.parcInicio; });
+      if(!confirm((igual?"ATENÇÃO: já existe uma despesa igual lançada!\n\n":"")+"Confirmar despesa?\n"+item.categoria+" · "+brl(item.valor)+(tipo==="parcelada"?" por parcela ("+item.parcN+"x)":tipo==="recorrente"?" por mês":" em "+ddmmyyyy(item.date)))) return;
+    }
+    set("salvando",true);
+    gravar(window.TX.addDespesa(item), "Despesa lançada com sucesso!", function(){ setForm(null); }, props.toast);
   }
   function excluir(d){
     var msg = d.tipo==="unica" ? "Excluir esta despesa?" : "Excluir esta despesa recorrente/parcelada de TODOS os meses?";
@@ -1446,7 +1471,7 @@ function Despesas(props){
       </div>}
 
       {form &&
-        <Modal title={form.id?"Editar despesa":"Nova despesa"} onClose={function(){setForm(null);}}>
+        <Modal title={form.id?"Editar despesa":"Nova despesa"} onClose={function(){if(!form.salvando) setForm(null);}}>
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
             <div>
               <label className="flbl">Tipo de despesa</label>
@@ -1494,8 +1519,8 @@ function Despesas(props){
               </div>}
 
             <div style={{display:"flex",gap:10,marginTop:4}}>
-              <Btn full color={INP} onClick={function(){setForm(null);}}>Cancelar</Btn>
-              <Btn full onClick={salvar} disabled={!form.categoria}>Salvar</Btn>
+              <Btn full color={INP} disabled={form.salvando} onClick={function(){setForm(null);}}>Cancelar</Btn>
+              <Btn full onClick={salvar} disabled={form.salvando||!form.categoria}>{form.salvando?"Salvando…":"Salvar"}</Btn>
             </div>
           </div>
         </Modal>}
@@ -1693,7 +1718,7 @@ function AbastExterno(props){
   var f0=useState(null); var form=f0[0], setForm=f0[1];
 
   function nova(){
-    setForm({ date:todayISO(), posto:"", tipo:"S10", litros:"", precoLitro:"", odometro:"" });
+    setForm({ novoId:Date.now(), date:todayISO(), posto:"", tipo:"S10", litros:"", precoLitro:"", odometro:"" });
   }
   function set(k,v){ setForm(function(p){ var o=Object.assign({},p); o[k]=v; return o; }); }
 
@@ -1702,7 +1727,7 @@ function AbastExterno(props){
     var preco  = Number(String(form.precoLitro).replace(",","."))||0;
     var odo    = Number(String(form.odometro).replace(".","").replace(",","."))||0;
     var item = {
-      id: form.id||Date.now(),
+      id: form.id||form.novoId,
       date: form.date,
       posto: (form.posto||"").trim(),
       tipo: form.tipo,
@@ -1712,8 +1737,13 @@ function AbastExterno(props){
       odometro: odo,
       createdAt: form.createdAt||new Date().toISOString()
     };
-    window.TX.addAbastExt(item).then(function(){ setForm(null); props.toast("Abastecimento salvo"); })
-      .catch(function(){ props.toast("Erro ao salvar",true); });
+    if(form.salvando) return;
+    if(!form.id){
+      var igual=(props.data.abastExt||[]).some(function(x){ return x.date===item.date && x.tipo===item.tipo && x.litros===item.litros; });
+      if(!confirm((igual?"ATENÇÃO: já existe um abastecimento igual lançado!\n\n":"")+"Confirmar abastecimento?\n"+ddmmyyyy(item.date)+" · "+item.tipo+" · "+num(item.litros)+" L")) return;
+    }
+    set("salvando",true);
+    gravar(window.TX.addAbastExt(item), "Abastecimento lançado com sucesso!", function(){ setForm(null); }, props.toast);
   }
 
   function excluir(x){
@@ -1790,7 +1820,7 @@ function AbastExterno(props){
 
       {/* Formulário */}
       {form &&
-        <Modal title={form.id?"Editar abastecimento":"Novo abastecimento"} onClose={function(){setForm(null);}}>
+        <Modal title={form.id?"Editar abastecimento":"Novo abastecimento"} onClose={function(){if(!form.salvando) setForm(null);}}>
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
 
             {/* Tipo S10 / Arla */}
@@ -1821,8 +1851,8 @@ function AbastExterno(props){
               </div>}
 
             <div style={{display:"flex",gap:10,marginTop:4}}>
-              <Btn full color={INP} onClick={function(){setForm(null);}}>Cancelar</Btn>
-              <Btn full onClick={salvar} disabled={!form.date||!form.litros}>Salvar</Btn>
+              <Btn full color={INP} disabled={form.salvando} onClick={function(){setForm(null);}}>Cancelar</Btn>
+              <Btn full onClick={salvar} disabled={form.salvando||!form.date||!form.litros}>{form.salvando?"Salvando…":"Salvar"}</Btn>
             </div>
           </div>
         </Modal>}

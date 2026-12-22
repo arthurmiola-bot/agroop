@@ -3,7 +3,7 @@
 //
 // IMPORTANTE: sempre que atualizar o app, aumente o numero da versao abaixo
 // (ex: v1 -> v2 -> v3). Isso forca todos os celulares a baixarem a versao nova.
-var CACHE_NAME = "posto-diesel-v19";
+var CACHE_NAME = "posto-diesel-v20";
 var APP_URL = "posto-diesel-fazenda.html";
 var MANIFEST_URL = "posto-diesel-manifest.json";
 
@@ -57,6 +57,9 @@ self.addEventListener("activate", function(e){
 // cache-first para bibliotecas (react, babel, firebase - nao mudam)
 self.addEventListener("fetch", function(e){
   var url = e.request.url;
+
+  // App da transportadora (mesma pasta): o Posto nao guarda nem responde por ele
+  if(url.indexOf("transportadora-acf")!==-1) return;
 
   // NUNCA cachear chamadas ao Firestore (dados em tempo real)
   if(url.indexOf("firestore.googleapis.com")!==-1 ||
